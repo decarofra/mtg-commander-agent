@@ -1,0 +1,17 @@
+{
+    "mcpServers":  {
+                       "mtg-commander":  {
+                                             "type":  "stdio",
+                                             "command":  "C:\\Users\\decar\\OneDrive\\Documenti\\mtg-commander-agent\\.venv\\Scripts\\mtg-agent-mcp.exe",
+                                             "args":  [
+
+                                                      ],
+                                             "env":  {
+                                                         "PYTHONIOENCODING":  "utf-8"
+                                                     },
+                                             "tools":  [
+                                                           "*"
+                                                       ]
+                                         }
+                   }
+}
