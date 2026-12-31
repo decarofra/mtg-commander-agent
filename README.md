@@ -25,10 +25,12 @@ L'architettura si riassume così: **l'LLM ragiona, il codice verifica**.
 
 Richiede [uv](https://docs.astral.sh/uv/).
 
-```powershell
-cd C:\Users\FrancescoDeCaro\mtg-commander-agent
-uv sync
-```
+1. Copia la cartella del progetto **senza** `.venv`, `.cache` e `.pytest_cache`: si rigenerano da sole.
+2. Installa Python 3.12 o superiore, [uv](https://docs.astral.sh/uv/) (`powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`, oppure `python -m pip install uv`) e VS Code.
+3. Dalla cartella del progetto esegui `powershell -ExecutionPolicy Bypass -File .\setup.ps1`. Lo script installa le
+   dipendenze e aggiorna `.mcp.json` con il percorso giusto. Al primo build viene scaricato il file bulk di Scryfall
+   (~56 MB).
+4. Apri la cartella in VS Code e accedi a GitHub Copilot con il tuo account personale.
 
 La collezione si trova in `data/collection.csv`. Va bene l'export CSV di Archidekt, Moxfield, ManaBox, Deckbox o
 Dragon Shield, oppure qualsiasi CSV con le colonne `Name` (o `Card Name`) e `Quantity` (o `Count`). Per usare la tua
@@ -52,15 +54,6 @@ uv run mtg-agent validate "Meren of Clan Nel Toth" output\meren-of-clan-nel-toth
 Nella chat l'agente mostra sempre la decklist annotata (✅ in collezione / 🛒 da comprare con il prezzo), presa da
 `validate_decklist`, e sotto la stessa lista senza annotazioni, pronta da importare.
 
-## Su un altro PC
-
-1. Copia la cartella del progetto **senza** `.venv`, `.cache` e `.pytest_cache`: si rigenerano da sole.
-2. Installa Python 3.12 o superiore, [uv](https://docs.astral.sh/uv/) (`powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"`, oppure `python -m pip install uv`) e VS Code.
-3. Dalla cartella del progetto esegui `powershell -ExecutionPolicy Bypass -File .\setup.ps1`. Lo script installa le
-   dipendenze e aggiorna `.mcp.json` con il percorso giusto. Al primo build viene scaricato il file bulk di Scryfall
-   (~56 MB).
-4. Apri la cartella in VS Code e accedi a GitHub Copilot con il tuo account personale.
-
 ## Uso in VS Code (chat di GitHub Copilot)
 
 La configurazione è tutta dentro il progetto e non tocca le impostazioni globali:
@@ -73,9 +66,6 @@ La configurazione è tutta dentro il progetto e non tocca le impostazioni global
    Alla prima esecuzione VS Code chiede di confermare che ti fidi del server.
 4. In Chat seleziona l'agente **MTG Deckbuilder** dal menu degli agenti e scrivi per esempio
    `Meren of Clan Nel Toth, 100€, bracket 3`.
-
-Nota: se la tua organizzazione ha disabilitato i server MCP tramite policy di Copilot, il server non si avvia. In quel
-caso resta disponibile la riga di comando.
 
 ## Server MCP
 
