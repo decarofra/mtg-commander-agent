@@ -8,7 +8,7 @@ import sys
 
 from .builder import build_deck
 from .collection import load_collection
-from .tools import validate_decklist
+from .tools import import_from_archidekt, validate_decklist
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -29,8 +29,17 @@ def main(argv: list[str] | None = None) -> int:
     v.add_argument("--budget", type=float)
     v.add_argument("--bracket", type=int, default=3, choices=[3, 4])
 
+    i = sub.add_parser("import", help="Importa da un link Archidekt: una collezione (diventa data/collection.csv) "
+                                      "o un mazzo (stampa la decklist)")
+    i.add_argument("url")
+
     args = p.parse_args(argv)
-    if args.cmd == "build":
+    if args.cmd == "import":
+        result = import_from_archidekt(args.url)
+        if result["kind"] == "deck":
+            print(result["decklist"])
+            return 0
+    elif args.cmd == "build":
         result = build_deck(args.commander, args.budget, args.bracket, load_collection(args.collection))
         if not args.json:
             from .report import render_markdown

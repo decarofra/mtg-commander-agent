@@ -1,9 +1,11 @@
-"""Heuristic role tagging from oracle text (ramp, draw, removal, wipes, tutors, bracket-sensitive effects)."""
+"""Card roles (ramp, draw, removal, wipes, tutors) from Scryfall Tagger, with oracle-text heuristics as fallback,
+plus bracket-sensitive effects."""
 
 from __future__ import annotations
 
 import re
 
+from . import tagger
 from .scryfall import Card
 
 CORE_ROLES = ("ramp", "draw", "removal", "wipe")
@@ -60,20 +62,29 @@ def _match(patterns, text: str) -> bool:
 
 
 def roles(card: Card) -> set[str]:
+    """Roles of a card: Scryfall Tagger when the card is tagged, oracle-text heuristics otherwise."""
     if card.is_land:
         return {"land"}
-    t = re.sub(r"\([^)]*\)", "", card.oracle_text.lower()).replace(card.front_name.lower(), "~")
+    tagged = tagger.roles_for(card.name)
     out: set[str] = set()
-    if _match(_RAMP, t) and card.cmc <= 4:
-        out.add("ramp")
-    if _match(_DRAW, t):
-        out.add("draw")
-    if _match(_WIPE, t):
-        out.add("wipe")
-    elif _match(_REMOVAL, t):
-        out.add("removal")
-    if _match(_TUTOR, t):
-        out.add("tutor")
+    if tagged is not None:
+        out = set(tagged)
+        if "wipe" in out:
+            out.discard("removal")
+        if card.cmc > 4:
+            out.discard("ramp")
+    else:
+        t = re.sub(r"\([^)]*\)", "", card.oracle_text.lower()).replace(card.front_name.lower(), "~")
+        if _match(_RAMP, t) and card.cmc <= 4:
+            out.add("ramp")
+        if _match(_DRAW, t):
+            out.add("draw")
+        if _match(_WIPE, t):
+            out.add("wipe")
+        elif _match(_REMOVAL, t):
+            out.add("removal")
+        if _match(_TUTOR, t):
+            out.add("tutor")
     if is_extra_turn(card):
         out.add("extra_turn")
     if is_mass_land_denial(card):

@@ -59,11 +59,12 @@ class CachedClient:
         json_body: object | None = None,
         ttl: float = DAY,
         allow_404: bool = False,
+        store: bool = True,
     ):
         key_src = json.dumps([method, url, params, json_body], sort_keys=True)
         key = hashlib.sha256(key_src.encode()).hexdigest()
         with self._lock:
-            row = self._db.execute("SELECT ts, body FROM cache WHERE key=?", (key,)).fetchone()
+            row = self._db.execute("SELECT ts, body FROM cache WHERE key=?", (key,)).fetchone() if store else None
             if row and time.time() - row[0] < ttl:
                 return json.loads(row[1])
 
@@ -85,12 +86,27 @@ class CachedClient:
             else:
                 resp.raise_for_status()
                 data = resp.json()
-            self._db.execute(
-                "INSERT OR REPLACE INTO cache (key, ts, body) VALUES (?, ?, ?)",
-                (key, time.time(), json.dumps(data)),
-            )
-            self._db.commit()
+            if store:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO cache (key, ts, body) VALUES (?, ?, ?)",
+                    (key, time.time(), json.dumps(data)),
+                )
+                self._db.commit()
             return data
+
+    def memo(self, key: str, ttl: float, compute):
+        """Cache a derived result (e.g. aggregated data from many requests) under a custom key."""
+        key = "memo:" + key
+        with self._lock:
+            row = self._db.execute("SELECT ts, body FROM cache WHERE key=?", (key,)).fetchone()
+        if row and time.time() - row[0] < ttl:
+            return json.loads(row[1])
+        data = compute()
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO cache (key, ts, body) VALUES (?, ?, ?)",
+                             (key, time.time(), json.dumps(data)))
+            self._db.commit()
+        return data
 
 
 _client: CachedClient | None = None

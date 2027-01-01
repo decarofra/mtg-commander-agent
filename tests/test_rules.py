@@ -109,7 +109,76 @@ def test_annotated_decklist_and_collection_reload(tmp_path, monkeypatch):
         {"qty": 1, "name": "Mind Stone", "type": "Artifact", "basic": False, "owned": False, "eur": 0.5, "price_estimated": False},
         {"qty": 30, "name": "Swamp", "type": "Land", "basic": True},
     ]
-    text = tools._annotated_text(cmd, rows)
+    from mtg_agent import export
+    text = export.annotated_text(cmd, rows)
     assert "1 Arcane Signet — ✅ in collezione" in text
     assert "1 Mind Stone — 🛒 da comprare 0.50€" in text
     assert "Artefatti (2):" in text and "30 Swamp — terra base" in text
+
+
+def test_excel_and_to_buy_export(tmp_path):
+    import openpyxl
+    from mtg_agent import export
+    cmd = card("Leader", type_line="Legendary Creature — Elf", eur=2.0)
+    deck = [(1, card("Owned")), (1, card("Base Card")), (1, card("Pricey", eur=4.5)),
+            (5, card("Forest", type_line="Basic Land — Forest", ci=(), cost="", cmc=0))]
+    coll = Collection({"owned": OwnedCard("Owned", 1, {"G"})})
+    cmd_row, rows = export.annotate_deck(cmd, deck, coll, base={"Base Card"})
+    assert {r["name"]: r["status"] for r in rows} == {"Owned": "collection", "Base Card": "deck", "Pricey": "buy", "Forest": "basic"}
+
+    summary = {"Comandante": "Leader", "Spesa per le carte da comprare": 6.5}
+    files = export.write_deck_files(tmp_path, "test", cmd_row, rows, summary)
+    assert (tmp_path / "test-da-comprare.txt").read_text(encoding="utf-8") == "1 Leader\n1 Pricey\n"
+    assert "1 Leader *CMDR*" in (tmp_path / "test.txt").read_text(encoding="utf-8")
+    wb = openpyxl.load_workbook(files["excel"])
+    assert wb.sheetnames == ["Riepilogo", "Decklist", "Da comprare"]
+    buy = list(wb["Da comprare"].iter_rows(min_row=2, values_only=True))
+    assert [r[0] for r in buy] == ["Pricey", "Leader", "Totale"] and buy[-1][2] == "=SUM(C2:C3)"
+    statuses = {r[2]: r[3] for r in wb["Decklist"].iter_rows(min_row=2, values_only=True)}
+    assert statuses["Base Card"] == "Già nel mazzo" and statuses["Pricey"] == "Da comprare"
+
+def test_detect_commander_from_exports():
+    from mtg_agent.rules import detect_commander
+    assert detect_commander("1x Sol Ring (C21) 263\n1x Meren of Clan Nel Toth (C15) 49 *CMDR*\n") == "Meren of Clan Nel Toth"
+    assert detect_commander("1x Atraxa, Praetors' Voice (C16) 28 [Commander{top}]\n1x Sol Ring (C21) 263 [Ramp]") == "Atraxa, Praetors' Voice"
+    assert detect_commander("Commander (1)\n1 Kinnan, Bonder Prodigy\n\nDeck (99)\n1 Sol Ring") == "Kinnan, Bonder Prodigy"
+    assert detect_commander("1 Sol Ring\n1 Arcane Signet") is None
+
+def test_archidekt_deck_parsing_skips_side_boards_and_basics():
+    from mtg_agent.archidekt import _deck_cards
+
+    def e(name, *cats):
+        return {"card": {"oracleCard": {"name": name}}, "categories": list(cats)}
+
+    deck = {"categories": [{"name": "Cut", "includedInDeck": False}],
+            "cards": [e("Meren of Clan Nel Toth", "Commander"), e("Sol Ring", "Ramp"), e("Forest", "Land"),
+                      e("Grave Pact", "Maybeboard"), e("Demonic Tutor", "Sideboard"), e("Cultivate", "Cut")]}
+    assert _deck_cards(deck) == ({"Meren of Clan Nel Toth"}, {"Sol Ring"})
+
+
+def test_tagger_roles_override_heuristics(monkeypatch):
+    from mtg_agent import tagger
+
+    harmless = card("Tagged Thing", "Sorcery", text="Do something odd.", cost="{2}{B}", cmc=3)
+    monkeypatch.setattr(tagger, "roles_for", lambda name: {"removal", "wipe"} if name == "Tagged Thing" else None)
+    assert R.roles(harmless) == {"wipe"}
+    monkeypatch.setattr(tagger, "roles_for", lambda name: None)
+    assert "ramp" in R.roles(card("Cultivate", "Sorcery", text="Search your library for up to two basic land cards, put one onto the battlefield tapped", cost="{2}{G}", cmc=3))
+
+
+def test_archidekt_links_and_deck_entries():
+    import pytest
+
+    from mtg_agent.archidekt import _deck_entries, parse_url
+
+    assert parse_url("https://archidekt.com/decks/26575680/i_can_do_this_all_day") == ("deck", 26575680)
+    assert parse_url("https://archidekt.com/collection/v2/871436?priceSource=ck") == ("collection", 871436)
+    with pytest.raises(ValueError):
+        parse_url("https://moxfield.com/decks/abc")
+
+    def e(name, qty, *cats):
+        return {"card": {"oracleCard": {"name": name}}, "quantity": qty, "categories": list(cats)}
+
+    deck = {"cards": [e("Meren of Clan Nel Toth", 1, "Commander"), e("Swamp", 12, "Land"), e("Sol Ring", 1, "Ramp"),
+                      e("Grave Pact", 1, "Maybeboard")]}
+    assert _deck_entries(deck) == ([(1, "Meren of Clan Nel Toth")], [(1, "Sol Ring"), (12, "Swamp")])

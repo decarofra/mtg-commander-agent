@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-TYPE_ORDER = ["Creature", "Instant", "Sorcery", "Artifact", "Enchantment", "Planeswalker", "Battle", "Other", "Land"]
-TYPE_IT = {"Creature": "Creature", "Instant": "Istantanei", "Sorcery": "Stregonerie", "Artifact": "Artefatti",
-           "Enchantment": "Incantesimi", "Planeswalker": "Planeswalker", "Battle": "Battaglie", "Other": "Altro", "Land": "Terre"}
+from .export import TYPE_IT, TYPE_ORDER
 
 
 def _fmt_card(c: dict) -> str:
@@ -16,11 +14,19 @@ def _fmt_card(c: dict) -> str:
         bits.append(f"incl. {c['inclusion_pct']}%")
     if c.get("synergy_pct"):
         bits.append(f"syn. {c['synergy_pct']:+}%")
+    if c.get("archidekt_pct"):
+        bits.append(f"Archidekt {c['archidekt_pct']}%")
     if c.get("roles"):
         bits.append("/".join(c["roles"]))
     if c.get("game_changer"):
         bits.append("**Game Changer**")
     return f"- 1 {c['name']} — " + ", ".join(bits)
+
+
+def _src(x: dict) -> str:
+    if x.get("source") == "archidekt":
+        return f"Archidekt {x.get('archidekt_pct')}% (non su EDHREC)"
+    return f"incl. {x['inclusion_pct']}%"
 
 
 def render_markdown(r: dict) -> str:
@@ -66,5 +72,5 @@ def render_markdown(r: dict) -> str:
                   *[f"| {x['name']} | {x['eur']:.2f}{' (stima da USD)' if x['estimated'] else ''} |" for x in r["to_buy"] if x["eur"] is not None], ""]
     if r["top_cards_left_out_for_budget"]:
         lines += ["## Upgrade consigliati (esclusi per budget)", "",
-                  *[f"- {x['name']} — {x['eur']:.2f}€, incl. {x['inclusion_pct']}%" for x in r["top_cards_left_out_for_budget"]], ""]
+                  *[f"- {x['name']} — {x['eur']:.2f}€, " + _src(x) for x in r["top_cards_left_out_for_budget"]], ""]
     return "\n".join(lines)

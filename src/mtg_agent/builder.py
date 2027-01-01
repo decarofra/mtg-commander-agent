@@ -10,7 +10,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import PROJECT_ROOT
-from . import edhrec
+from . import archidekt, edhrec
+from . import export as X
 from . import roles as R
 from . import scryfall
 from .collection import Collection, load_collection
@@ -19,6 +20,8 @@ from .scryfall import Card
 
 OWNED_BONUS = 0.12
 PRICE_WEIGHT = 2.0
+ARCHIDEKT_WEIGHT = 0.3
+ARCHIDEKT_MIN_SHARE = 0.25
 RESERVE_PER_OPEN_SLOT = 0.25
 ROLE_QUOTAS = {"ramp": 10, "draw": 10, "removal": 8, "wipe": 3}
 ROLE_SOFT_CAPS = {"ramp": 13, "draw": 14, "removal": 13, "wipe": 4}
@@ -39,6 +42,7 @@ class Candidate:
     inclusion: float | None = None
     synergy: float | None = None
     lift: float | None = None
+    archidekt_share: float | None = None
     reasons: list[str] = field(default_factory=list)
 
     def summary(self) -> dict:
@@ -52,12 +56,14 @@ class Candidate:
             "inclusion_pct": round(self.inclusion * 100, 1) if self.inclusion is not None else None,
             "synergy_pct": round(self.synergy * 100, 1) if self.synergy is not None else None,
             "lift": round(self.lift, 2) if self.lift else None,
+            "archidekt_pct": round(self.archidekt_share * 100, 1) if self.archidekt_share is not None else None,
             "game_changer": self.card.game_changer,
             "source": self.source,
         }
 
 
-def _make_candidate(card: Card, collection: Collection, budget: float, ed: edhrec.EdhrecCard | None) -> Candidate | None:
+def _make_candidate(card: Card, collection: Collection, budget: float, ed: edhrec.EdhrecCard | None,
+                    arch_share: float | None = None) -> Candidate | None:
     owned = collection.owns(card.name)
     if owned:
         price, est = (card.eur or 0.0), False
@@ -67,8 +73,11 @@ def _make_candidate(card: Card, collection: Collection, budget: float, ed: edhre
             return None
     rl = R.roles(card)
     if ed:
-        score = ed.inclusion + 0.5 * ed.synergy
+        score = ed.inclusion + 0.5 * ed.synergy + ARCHIDEKT_WEIGHT * (arch_share or 0.0)
         source = "edhrec"
+    elif arch_share and arch_share >= ARCHIDEKT_MIN_SHARE:
+        score = arch_share
+        source = "archidekt"
     else:
         core = len(rl & set(R.CORE_ROLES))
         if not core and not card.is_land:
@@ -80,6 +89,7 @@ def _make_candidate(card: Card, collection: Collection, budget: float, ed: edhre
     return Candidate(
         card=card, owned=owned, price=price, price_estimated=est, score=score, eff=eff, roles=rl, source=source,
         inclusion=ed.inclusion if ed else None, synergy=ed.synergy if ed else None, lift=ed.lift if ed else None,
+        archidekt_share=arch_share,
     )
 
 
@@ -134,19 +144,27 @@ def build_deck(
 
     page = edhrec.commander_page(commander.name, bracket)
     ed_by_name = {c.name.lower(): c for c in page["cards"]}
+    arch, arch_info = archidekt.shares(commander.name, bracket)
+    arch_by_name = {n.lower(): s for n, s in arch.items()}
+    arch_extra = [n for n, s in arch.items() if s >= ARCHIDEKT_MIN_SHARE and n.lower() not in ed_by_name]
+    if arch_info["decks_sampled"]:
+        notes.append(f"Archidekt: {arch_info['decks_sampled']} mazzi recenti usati come seconda fonte "
+                     f"({len(arch_extra)} carte frequenti lì ma assenti da EDHREC aggiunte ai candidati).")
 
     owned_in_id = [o.name for o in collection.in_identity(identity)]
-    card_data = scryfall.get_cards([c.name for c in page["cards"]] + owned_in_id)
+    pool = [c.name for c in page["cards"]] + arch_extra + owned_in_id
+    card_data = scryfall.get_cards(pool)
 
     candidates: dict[str, Candidate] = {}
-    for name in [c.name for c in page["cards"]] + owned_in_id:
+    for name in pool:
         card = scryfall.lookup(card_data, name)
         if not card or card.name in candidates or card.name == commander.name or card.is_basic:
             continue
         if not card.legal_commander or not set(card.color_identity) <= identity:
             continue
         ed = ed_by_name.get(card.name.lower()) or ed_by_name.get(card.front_name.lower())
-        cand = _make_candidate(card, collection, float(budget_eur), ed)
+        share = arch_by_name.get(card.name.lower(), arch_by_name.get(card.front_name.lower()))
+        cand = _make_candidate(card, collection, float(budget_eur), ed, share)
         if cand:
             candidates[card.name] = cand
 
@@ -220,8 +238,8 @@ def build_deck(
             if c.card.is_land:
                 if n_nonbasic() >= nonbasic_cap:
                     continue
-                # Owned lands not on EDHREC are only used when they fix 2+ of the commander's colors.
-                if c.source != "edhrec" and len(set(c.card.produced_mana) & identity) < 2:
+                # Owned lands not on EDHREC/Archidekt are only used when they fix 2+ of the commander's colors.
+                if c.source == "collezione" and len(set(c.card.produced_mana) & identity) < 2:
                     continue
             else:
                 if n_nonland() >= nonland_slots:
@@ -301,9 +319,10 @@ def build_deck(
             curve[k] = curve.get(k, 0) + 1
 
     left_out = list({
-        c.card.name: {"name": c.card.name, "eur": c.price, "inclusion_pct": round((c.inclusion or 0) * 100, 1)}
+        c.card.name: {"name": c.card.name, "eur": c.price, "inclusion_pct": round((c.inclusion or 0) * 100, 1),
+                      "archidekt_pct": round((c.archidekt_share or 0) * 100, 1), "source": c.source}
         for c in sorted(skipped_budget, key=lambda c: c.score, reverse=True)
-        if c.card.name not in chosen_names and c.source == "edhrec"
+        if c.card.name not in chosen_names and c.source in ("edhrec", "archidekt")
     }.values())[:15]
 
     result = {
@@ -317,6 +336,7 @@ def build_deck(
         "owned_cards_used": sum(1 for c in chosen if c.owned) + (1 if commander_owned else 0),
         "to_buy": report.to_buy,
         "edhrec": {k: page[k] for k in ("url", "source_page", "num_decks", "avg_lands", "themes")},
+        "archidekt": arch_info,
         "land_count": report.land_count,
         "role_counts": report.role_counts,
         "mana_curve": dict(sorted(curve.items())),
@@ -327,17 +347,17 @@ def build_deck(
         "validation": {"legal": report.legal, "errors": report.errors, "warnings": report.warnings, "card_count": report.card_count, "spellbook_bracket": report.spellbook_bracket},
         "notes": notes,
     }
-    result["files"] = write_outputs(result, deck, commander, output_dir)
+    result["files"] = write_outputs(result, deck, commander, output_dir, collection, report.as_dict())
     return result
 
 
-def write_outputs(result: dict, deck: list[tuple[int, Card]], commander: Card, output_dir: str | Path | None) -> dict:
+def write_outputs(result: dict, deck: list[tuple[int, Card]], commander: Card, output_dir: str | Path | None,
+                  collection: Collection, report: dict) -> dict:
     out = Path(output_dir) if output_dir else PROJECT_ROOT / "output"
-    out.mkdir(parents=True, exist_ok=True)
     stem = f"{edhrec.slugify(commander.name)}-b{result['bracket']}-{int(result['budget_eur'])}eur"
-    txt = out / f"{stem}.txt"
-    lines = [f"1 {commander.name} *CMDR*"] + [f"{q} {c.name}" for q, c in sorted(deck, key=lambda x: x[1].name)]
-    txt.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    commander_row, rows = X.annotate_deck(commander, deck, collection)
+    summary = X.summary_rows(commander.name, result["bracket"], result["budget_eur"], report, commander_row, rows)
+    files = X.write_deck_files(out, stem, commander_row, rows, summary)
     json_path = out / f"{stem}.json"
     import json
 
@@ -346,4 +366,4 @@ def write_outputs(result: dict, deck: list[tuple[int, Card]], commander: Card, o
 
     md_path = out / f"{stem}.md"
     md_path.write_text(render_markdown(result), encoding="utf-8")
-    return {"decklist_txt": str(txt), "report_json": str(json_path), "report_md": str(md_path)}
+    return files | {"report_json": str(json_path), "report_md": str(md_path)}

@@ -97,6 +97,27 @@ def parse_decklist(text: str) -> list[tuple[int, str]]:
     return out
 
 
+_CMDR_TAG = re.compile(r"\*CMDR\*|\[[^\]]*commander", re.I)
+_CMDR_HEADER = re.compile(r"^\s*(commanders?|comandanti?)\s*(\(\d+\))?\s*:?\s*$", re.I)
+
+
+def detect_commander(text: str) -> str | None:
+    """Find the commander in an Archidekt/Moxfield/MTGO-style export (*CMDR*, [Commander] tag or 'Commander' header)."""
+    lines = text.lstrip("\ufeff").splitlines()
+    for raw in lines:
+        if _CMDR_TAG.search(raw):
+            entries = parse_decklist(raw)
+            if entries:
+                return entries[0][1]
+    for i, raw in enumerate(lines):
+        if _CMDR_HEADER.match(raw):
+            for nxt in lines[i + 1:]:
+                entries = parse_decklist(nxt)
+                if entries:
+                    return entries[0][1]
+    return None
+
+
 def _any_number_allowed(card: Card) -> bool:
     return card.is_basic or "a deck can have any number of cards named" in card.oracle_text.lower()
 
